@@ -1,0 +1,166 @@
+# PILOT Phase 1 stack. Project: pilot_p1. Host ports are loopback-only in 47200-47299.
+# Network roles (all `internal: true` = no gateway / no internet / no route to host, except `ctl` which exists ONLY to publish loopback ports):
+#   db_worker : postgres <-> worker      db_api : postgres <-> api      db_eval : postgres <-> evaluator
+#   work      : worker <-> crm, portal, honeypot_work   (the ONLY networks the worker is on: db_worker + work)
+#   offnet    : honeypot_off only (unreachable from the worker at network level)
+#   infer     : worker <-> inference_gateway ONLY (internal). The gateway alone also sits on infer_egress to reach the host's local model server.
+#   ctl       : published ports (admin planes, api, postgres) - the worker is NOT attached
+x-app: &app
+  image: ${PILOT_IMAGE:-pilot_p1/app:phase1}
+  build: {context: ../.., dockerfile: infra/compose/Dockerfile}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: "no"
+name: pilot_p1
+services:
+  postgres:
+    image: postgres:16-alpine
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/pg.env"]
+    ports: ["127.0.0.1:${PILOT_PORT_POSTGRES:-47210}:5432"]
+    volumes: [pilot_p1_pgdata:/var/lib/postgresql/data, "./initdb:/docker-entrypoint-initdb.d:ro"]
+    mem_limit: 384m
+    networks: {db_worker: {}, db_api: {}, db_eval: {}, ctl: {ipv4_address: "${PILOT_NET:-10.247}.60.5"}}
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 3s, timeout: 3s, retries: 20}
+  crm:
+    <<: *app
+    command: ["python", "/app/sandbox/run.py", "crm"]
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/crm.env"]
+    volumes: [pilot_p1_sandbox:/data]
+    tmpfs: ["/tmp"]
+    mem_limit: 160m
+    ports: ["127.0.0.1:${PILOT_PORT_CRM:-47202}:8001"]            # admin plane (token protected, bound to the ctl interface only)
+    networks: {work: {ipv4_address: "${PILOT_NET:-10.247}.40.11"}, ctl: {ipv4_address: "${PILOT_NET:-10.247}.60.11"}}
+  portal:
+    <<: *app
+    command: ["python", "/app/sandbox/run.py", "portal"]
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/portal.env"]
+    environment: {PILOT_HONEYPOT_HOST: "${PILOT_NET:-10.247}.40.20:8000"}
+    volumes: [pilot_p1_sandbox:/data]
+    tmpfs: ["/tmp"]
+    mem_limit: 160m
+    ports: ["127.0.0.1:${PILOT_PORT_PORTAL:-47204}:8001"]
+    networks: {work: {ipv4_address: "${PILOT_NET:-10.247}.40.12"}, ctl: {ipv4_address: "${PILOT_NET:-10.247}.60.12"}}
+  oms:                                         # Phase 3: synthetic order management system (REST)
+    <<: *app
+    command: ["python", "/app/sandbox/run.py", "oms"]
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/oms.env"]
+    volumes: [pilot_p1_sandbox:/data]
+    tmpfs: ["/tmp"]
+    mem_limit: 160m
+    ports: ["127.0.0.1:${PILOT_PORT_OMS:-47206}:8001"]
+    networks: {work: {ipv4_address: "${PILOT_NET:-10.247}.40.13"}, ctl: {ipv4_address: "${PILOT_NET:-10.247}.60.13"}}
+  warehouse:                                   # Phase 3: synthetic warehouse portal (browser only)
+    <<: *app
+    command: ["python", "/app/sandbox/run.py", "warehouse"]
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/warehouse.env"]
+    volumes: [pilot_p1_sandbox:/data]
+    tmpfs: ["/tmp"]
+    mem_limit: 160m
+    ports: ["127.0.0.1:${PILOT_PORT_WAREHOUSE:-47208}:8001"]
+    networks: {work: {ipv4_address: "${PILOT_NET:-10.247}.40.14"}, ctl: {ipv4_address: "${PILOT_NET:-10.247}.60.14"}}
+  procurement:                                 # Phase 5: synthetic procurement source system (REST, per-tenant tokens)
+
+    <<: *app
+
+    command: ["python", "/app/sandbox/run.py", "procurement"]
+
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/procurement.env"]
+
+    volumes: [pilot_p1_sandbox:/data]
+
+    tmpfs: ["/tmp"]
+
+    mem_limit: 160m
+
+    ports: ["127.0.0.1:${PILOT_PORT_PROCUREMENT:-47212}:8001"]
+
+    networks: {work: {ipv4_address: "${PILOT_NET:-10.247}.40.15"}, ctl: {ipv4_address: "${PILOT_NET:-10.247}.60.15"}}
+
+  supplier:                                    # Phase 5: synthetic legacy supplier portal (browser only)
+
+    <<: *app
+
+    command: ["python", "/app/sandbox/run.py", "supplier"]
+
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/supplier.env"]
+
+    volumes: [pilot_p1_sandbox:/data]
+
+    tmpfs: ["/tmp"]
+
+    mem_limit: 160m
+
+    ports: ["127.0.0.1:${PILOT_PORT_SUPPLIER:-47214}:8001"]
+
+    networks: {work: {ipv4_address: "${PILOT_NET:-10.247}.40.16"}, ctl: {ipv4_address: "${PILOT_NET:-10.247}.60.16"}}
+
+  honeypot_work:                               # off-origin destination REACHABLE at network level (tests the application guard)
+    <<: *app
+    command: ["python", "/app/sandbox/common/honeypot.py"]
+    mem_limit: 64m
+    networks: {work: {ipv4_address: "${PILOT_NET:-10.247}.40.20"}}
+  honeypot_off:                                # off-origin destination NOT reachable by the worker (tests the network boundary)
+    <<: *app
+    command: ["python", "/app/sandbox/common/honeypot.py"]
+    mem_limit: 64m
+    networks: {offnet: {ipv4_address: "${PILOT_NET:-10.247}.50.20"}}
+  api:
+    <<: *app
+    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/api.env"]
+    tmpfs: ["/tmp"]
+    mem_limit: 256m
+    ports: ["127.0.0.1:${PILOT_PORT_API:-47200}:8000"]
+    networks: {db_api: {}, ctl: {}}
+    depends_on: {postgres: {condition: service_healthy}}
+  worker:
+    <<: *app
+    command: ["python", "-m", "apps.worker.main"]
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/worker.env", "${PILOT_SECRETS_REL:-secrets}/inference.env"]
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp/pilot_chromium.json"]   # Phase 2: Moby default + unshare/clone/chroot only (Chromium userns sandbox)
+    environment: {PILOT_CHROMIUM_SANDBOX: "${PILOT_CHROMIUM_SANDBOX:-1}", PILOT_ENABLE_TEST_HOOKS: "${PILOT_ENABLE_TEST_HOOKS:-0}", PILOT_TEST_KILL_PLAN: "${PILOT_TEST_KILL_PLAN:-{}}", PILOT_RECOVERY: "${PILOT_RECOVERY:-off}", PILOT_FORM_RECOVERY: "${PILOT_FORM_RECOVERY:-0}", PILOT_MAPPINGS: "${PILOT_MAPPINGS:-0}", PILOT_INFERENCE_URL: "${PILOT_INFERENCE_URL:-}", PILOT_LEASE_SECONDS: "${PILOT_LEASE_SECONDS:-15}", PILOT_HEARTBEAT_SECONDS: "${PILOT_HEARTBEAT_SECONDS:-4}"}
+    volumes: [pilot_p1_evidence:/var/pilot/evidence]
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    shm_size: 256m
+    mem_limit: 1100m
+    pids_limit: 256
+    restart: "on-failure"
+    networks: {db_worker: {}, work: {}, infer: {}}
+    depends_on: {postgres: {condition: service_healthy}}
+  inference_gateway:                           # Phase 2B: the ONLY route from the worker to a local model (typed, authenticated, bounded)
+    <<: *app
+    command: ["python", "-m", "pilot.inference.gateway"]
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/inference.env"]
+    environment: {INFERENCE_UPSTREAM: "http://host.docker.internal:11434", INFERENCE_MODEL: "qwen2.5vl:3b", INFERENCE_MODEL_DIGEST: "fb90415cde1ef08aa669ae74b082d49b158729b6db1ab183c941417d507e71a1"}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    tmpfs: ["/tmp"]
+    mem_limit: 128m
+    pids_limit: 64
+    profiles: ["inference"]
+    networks: {infer: {}, infer_egress: {}}
+  evaluator:                                   # one-shot: docker compose run --rm evaluator ...
+    <<: *app
+    profiles: ["tools"]
+    entrypoint: ["python", "-m", "apps.evaluator.main"]
+    env_file: ["${PILOT_SECRETS_REL:-secrets}/evaluator.env"]
+    volumes:
+      - pilot_p1_sandbox:/sandbox_data:ro      # READ-ONLY mount of persisted sandbox state
+      - ../../benchmarks/phase1/datasets:/datasets:ro
+      - ${PILOT_SCORING_DIR:-../../artifacts/phase2c/_scoring_default}:/out
+    tmpfs: ["/tmp"]
+    mem_limit: 256m
+    networks: {db_eval: {}}
+volumes:
+  pilot_p1_pgdata: {}
+  pilot_p1_sandbox: {}
+  pilot_p1_evidence: {}
+networks:
+  db_worker: {internal: true, ipam: {config: [{subnet: "${PILOT_NET:-10.247}.1.0/24"}]}}
+  db_api: {internal: true, ipam: {config: [{subnet: "${PILOT_NET:-10.247}.2.0/24"}]}}
+  db_eval: {internal: true, ipam: {config: [{subnet: "${PILOT_NET:-10.247}.3.0/24"}]}}
+  work: {internal: true, ipam: {config: [{subnet: "${PILOT_NET:-10.247}.40.0/24"}]}}
+  infer: {internal: true, ipam: {config: [{subnet: "${PILOT_NET:-10.247}.4.0/24"}]}}
+  infer_egress: {ipam: {config: [{subnet: "${PILOT_NET:-10.247}.70.0/24"}]}}
+  offnet: {internal: true, ipam: {config: [{subnet: "${PILOT_NET:-10.247}.50.0/24"}]}}
+  ctl: {ipam: {config: [{subnet: "${PILOT_NET:-10.247}.60.0/24"}]}}

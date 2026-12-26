@@ -1,0 +1,75 @@
+{
+ "_note": "CONNECTOR-CONFIGURED business vocabulary for the legacy portal connector (Phase 2B). Authored by the implementer as a generic CRM thesaurus BEFORE the Phase 2B evaluation; it overlaps the development label pool because the same author wrote both, so gains on dev/calib are optimistic. Unseen-terminology cases (heldout vocabulary) are the honest test.",
+ "source_id": [
+  "source id",
+  "external reference",
+  "reference number",
+  "origin id",
+  "origin system id",
+  "legacy id",
+  "foreign key",
+  "external id"
+ ],
+ "name": [
+  "name",
+  "customer name",
+  "contact name",
+  "full legal name",
+  "person name",
+  "contact person",
+  "client name"
+ ],
+ "email": [
+  "e-mail",
+  "email address",
+  "mail address",
+  "contact email"
+ ],
+ "phone": [
+  "telephone",
+  "phone number",
+  "contact number",
+  "tel",
+  "mobile",
+  "contact phone"
+ ],
+ "company": [
+  "company",
+  "organisation",
+  "organization",
+  "business name",
+  "employer",
+  "account name",
+  "firm",
+  "legal entity",
+  "corporation"
+ ],
+ "category": [
+  "category",
+  "customer type",
+  "segment",
+  "customer class",
+  "tier",
+  "classification",
+  "type of customer"
+ ],
+ "address": [
+  "postal address",
+  "street address",
+  "billing address",
+  "mailing address",
+  "location",
+  "registered address",
+  "residence"
+ ],
+ "_actions": {
+  "submit": [
+   "register",
+   "create customer",
+   "add customer",
+   "new customer",
+   "submit registration",
+   "complete registration"
+  ]
+ }
+}
